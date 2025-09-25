@@ -1,0 +1,4 @@
+
+- **IDE:** Visual Studio Code (latest stable).  
+- **AI Tools:** We use GPT (ChatGPT) and Gemini, alongside GitHub Copilot in VS Code, to assist with scaffolding, refactoring, documentation, and test generation. All AI-generated code or text is reviewed by team members before commit.  
+- **Version Control:** Git with SSH connection to GitHub (team repository).  
