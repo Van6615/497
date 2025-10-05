@@ -63,3 +63,20 @@ flowchart LR
   LLM --> Match[Outfit Generation and Matching]
   DB --> Match
   Match --> FE[Frontend Display Cards]
+
+---
+
+## 1. System Flowchart (GitHub-safe)
+\`\`\`mermaid
+flowchart LR
+  U[User Input (City Scene Style)] --> V[Validate and Store (Session/Profile)]
+  V --> T[Generate Tags and Commands]
+  T --> R[Backend Router]
+  R -->|Weather Data| W[Weather API]
+  R -->|Styling Logic| LLM[AI Model (LLM)]
+  R -->|Product Matching| DB[(Item Database)]
+  W --> LLM
+  LLM --> Match[Outfit Generation and Matching]
+  DB --> Match
+  Match --> FE[Frontend Display Cards]
+\`\`\`
