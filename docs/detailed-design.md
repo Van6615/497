@@ -1,82 +1,28 @@
-```mermaid
-flowchart LR
-  U[用户输入\n(城市/场景/偏好)] --> V[变量校验与存储\n(Session/Profile)]
-  V --> T[生成标签与指令\nOccasion + Style Tags]
-  T --> R[后端路由控制器]
-  R -->|天气数据| W[Weather API]
-  R -->|造型决策| LLM[LLM 模型调用]
-  R -->|商品匹配| DB[(商品数据库)]
-  W --> LLM
-  LLM --> Match[生成 Outfit 描述 → 匹配商品]
-  DB --> Match
-  Match --> FE[前端显示推荐卡片]
-```
-```mermaid
-sequenceDiagram
-  participant U as User
-  participant FE as Frontend
-  participant BE as Backend(FastAPI)
-  participant W as WeatherAPI
-  participant L as LLM
-  participant D as DB
+# AI Smart Styling Advisor System: Detailed Design Document
 
-  U->>FE: 输入城市/场景/风格
-  FE->>BE: POST /api/recommend
-  BE->>W: 获取天气信息
-  BE->>L: 调用 LLM 生成穿搭方案
-  L-->>BE: 返回结构化 Outfit
-  BE->>D: 匹配商品信息
-  BE-->>FE: 返回 Outfit JSON
-  FE-->>U: 展示推荐卡片
-```
-
+## 1. Overview
+This document provides a detailed design of the AI Smart Styling Advisor System. It includes the architecture overview, functional modules, and key implementation flow.
 
 ---
 
-## 1. System Flowchart (GitHub-safe)
-```mermaid
-flowchart LR
-  U[User Input (City Scene Style)] --> V[Validate and Store (Session/Profile)]
-  V --> T[Generate Tags and Commands]
-  T --> R[Backend Router]
-  R -->|Weather Data| W[Weather API]
-  R -->|Styling Logic| LLM[AI Model (LLM)]
-  R -->|Product Matching| DB[(Item Database)]
-  W --> LLM
-  LLM --> Match[Outfit Generation and Matching]
-  DB --> Match
-  Match --> FE[Frontend Display Cards]
-cat >> docs/detailed-design.md << "EOF"
+## 2. System Architecture
+The system consists of four main modules:
+1. **User Profile Module** – collects user data (photo, style preferences, body type, etc.)
+2. **Intelligent Recommendation Engine** – combines user profile, weather, and product data to produce outfit suggestions.
+3. **Aesthetic Evaluation Module** – evaluates outfit combinations for visual harmony and consistency.
+4. **Display & E-commerce Module** – displays the recommended outfits and provides purchase links.
 
 ---
 
-## 1. System Flowchart (GitHub-safe)
+## 3. System Flowchart
 ```mermaid
 flowchart LR
-  U[User Input (City Scene Style)] --> V[Validate and Store (Session/Profile)]
-  V --> T[Generate Tags and Commands]
-  T --> R[Backend Router]
-  R -->|Weather Data| W[Weather API]
-  R -->|Styling Logic| LLM[AI Model (LLM)]
-  R -->|Product Matching| DB[(Item Database)]
-  W --> LLM
-  LLM --> Match[Outfit Generation and Matching]
-  DB --> Match
-  Match --> FE[Frontend Display Cards]
-
----
-
-## 1. System Flowchart (GitHub-safe)
-\`\`\`mermaid
-flowchart LR
-  U[User Input (City Scene Style)] --> V[Validate and Store (Session/Profile)]
-  V --> T[Generate Tags and Commands]
-  T --> R[Backend Router]
-  R -->|Weather Data| W[Weather API]
-  R -->|Styling Logic| LLM[AI Model (LLM)]
-  R -->|Product Matching| DB[(Item Database)]
-  W --> LLM
-  LLM --> Match[Outfit Generation and Matching]
-  DB --> Match
-  Match --> FE[Frontend Display Cards]
-\`\`\`
+    U[User Input (City, Scene, Style)] --> V[Validate & Store Profile]
+    V --> T[Generate Tags & Commands]
+    T --> R[Backend Router]
+    R --> W[Weather API]
+    R --> LLM[AI Model (GPT / Gemini)]
+    R --> DB[(Product Database)]
+    LLM --> Match[Outfit Generation & Matching]
+    DB --> Match
+    Match --> FE[Frontend Display (Cards & Purchase Links)]
