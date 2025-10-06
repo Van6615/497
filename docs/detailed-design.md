@@ -37,7 +37,7 @@ The **AI Smart Styling Advisor** provides personalized outfit recommendations by
 ## 3a. System Flowchart (GitHub-safe)
 ```mermaid
 flowchart LR
-U["User Input (City, Scene, Style)"] --> V[Validate and Store (Session/Profile)]
+U["User Input (City, Scene, Style)"] --> V["Validate and Store (Session/Profile)"]
 V --> T[Generate Tags and Commands]
 T --> R[Backend Router]
 R --> W[Weather API]
