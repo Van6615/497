@@ -47,7 +47,7 @@ flowchart LR
   LLM --> M[Outfit Generation and Matching]
   DB --> M
   M --> FE[Frontend Display Cards]
-
+```
 ---
 
 ## 3b. Sequence Diagram (GitHub-safe)
