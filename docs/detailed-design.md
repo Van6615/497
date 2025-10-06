@@ -79,3 +79,59 @@ flowchart TD
 [200~git add docs/detailed-design.md
 git commit -m "docs: add 3c Architecture Diagram (GitHub-safe) to detailed design"
 git push origin main~
+
+---
+
+## 3a. System Flowchart (GitHub-safe)
+```mermaid
+flowchart LR
+  U[User Input (City, Scene, Style)] --> V[Validate and Store (Session/Profile)]
+  V --> T[Generate Tags and Commands]
+  T --> R[Backend Router]
+  R --> W[Weather API]
+  R --> LLM[AI Model (LLM)]
+  R --> DB[Item Database]
+  W --> LLM
+  LLM --> M[Outfit Generation and Matching]
+  DB --> M
+  M --> FE[Frontend Display Cards]
+---
+
+## 3a. System Flowchart (GitHub-safe)
+```mermaid
+flowchart LR
+  U[User Input (City, Scene, Style)] --> V[Validate and Store (Session/Profile)]
+  V --> T[Generate Tags and Commands]
+  T --> R[Backend Router]
+  R --> W[Weather API]
+  R --> LLM[AI Model (LLM)]
+  R --> DB[Item Database]
+  W --> LLM
+  LLM --> M[Outfit Generation and Matching]
+  DB --> M
+  M --> FE[Frontend Display Cards]
+sequenceDiagram
+  participant U as User
+  participant FE as Frontend
+  participant BE as Backend (FastAPI)
+  participant W as Weather API
+  participant L as LLM
+  participant D as Item DB
+
+  U->>FE: Fill city/occasion/style
+  FE->>BE: POST /api/recommend (JSON)
+  BE->>W: Fetch weather
+  BE->>L: Prompt with profile + weather
+  L-->>BE: Structured outfit (TOP/BOTTOM/...)
+  BE->>D: Match items by attributes
+  BE-->>FE: Outfit JSON
+  FE-->>U: Render cards with links
+flowchart TD
+  FE[Frontend (React/Vue)] -->|HTTP| API[Backend (FastAPI)]
+  API -->|Call| W[Weather API]
+  API -->|Prompt/Parse| LLM[AI Model (LLM)]
+  API --> DB[(Item Database)]
+  W --> API
+  LLM --> API
+  DB --> API
+  API --> FE
