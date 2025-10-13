@@ -1,4 +1,50 @@
+Tools & Setup
 
-- **IDE:** Visual Studio Code (latest stable).  
-- **AI Tools:** We use GPT (ChatGPT) and Gemini, alongside GitHub Copilot in VS Code, to assist with scaffolding, refactoring, documentation, and test generation. All AI-generated code or text is reviewed by team members before commit.  
-- **Version Control:** Git with SSH connection to GitHub (team repository).  
+VS Code (extensions: Python, Volar, ESLint, Prettier)
+
+Git (SSH connection to GitHub)
+
+
+Languages & Runtime
+
+Python 3
+
+Node.js
+
+
+Frontend Environment
+
+Vue 3 + Vite
+
+Router: Vue Router
+
+
+Backend Environment
+
+FastAPI (Python)
+
+Data Modeling: Pydantic
+
+Data Access: SQLAlchemy / SQLModel
+
+CORS enabled (allowing frontend requests)
+
+
+Database & Storage
+
+Development: SQLite
+
+Production: MySQL
+
+
+Core Service Modules
+
+WeatherService: Weather API integration (e.g., OpenWeather)
+
+LLMService: Calls OpenAI / Gemini to generate structured JSON outputs
+
+MatcherService: Parses LLM outputs → matches items in product database
+
+
+Goal
+Lightweight and fully runnable locally; frontend and backend operate independently; easy to expand later for cloud deployment and database upgrades.
