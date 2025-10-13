@@ -1,4 +1,4 @@
-# AI Outfit Advisor — Detailed System Design (Submission)
+# AI Outfit Advisor — Detailed System Design 
 
 **Filename**: `detailed_system_design.md`  
 **Tech Stack**: Frontend **Vue.js (JavaScript)** · Backend **Python + FastAPI** · DB **MySQL (SQL)** · Data **JSON** · External **LLM API, Weather API**
