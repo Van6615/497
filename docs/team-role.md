@@ -1,42 +1,6 @@
-Wang, Yiheng--- User Profile & Frontend Interaction
-
-Responsible for the user profile module (photo upload, manual input, style preference selection, etc.).
-
-Develops frontend forms and handles interactions with the backend.
-
-Processes image analysis (body feature extraction).
-
-Ensures data privacy and accuracy.
-
-
-Tang, Peirui--- Recommendation Engine & Backend Logic
-
-Responsible for the core recommendation algorithm and backend implementation.
-
-Integrates user profiles, weather APIs, and calls large models to generate outfit recommendations.
-
-Parses model outputs and matches them with the product database.
-
-Requires strong backend development and AI API integration skills.
-
-
-Wan, Haoyu --- Product Database & Aesthetic Model
-
-Builds and maintains the fashion product database (data collection, attribute entry, purchase links).
-
-Designs the database structure.
-
-Implements the aesthetic evaluation model (from rule-based checks to large model/simple trained model scoring).
-
-Collaborates with Member B to ensure recommendations can be matched to actual products
-
-
-Jiang, Haofu--– Frontend Display & Shopping Features
-
-Responsible for the results display module (UI design, card-style presentation of outfits).
-
-Implements purchase links, similar item recommendations, and conceptual item annotations.
-
-Develops frontend code (HTML/CSS/JS or frameworks).
-
-Ensures dynamic data rendering, attractive design, and multi-platform compatibility.
+| Name     | Team Role                                | Description                                                                                                                                                                                                                                                                            |
+| -------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Harry Wan | Authentication & Profile Engineer        | Handles user authentication, privacy protection, and personal profile management. Designs APIs for user data, manages image feature extraction securely, and ensures data compliance and minimal exposure of sensitive information.                                                    |
+| Yiheng Wang| Product Database & Matching Developer    | Builds and maintains the product catalog and matching engine. Implements search, pagination, synonym scoring, and top-k recommendation logic. Ensures accurate mapping between conceptual outfit suggestions and real purchasable items.                                               |
+| Haofu Jiang | Frontend Developer, UI/UX Designer       | Develops the Vue-based user interface, focusing on form validation, result rendering, and user interaction. Designs visually appealing layouts, handles dynamic components such as “swap” and “feedback,” and manages communication with backend APIs.                                 |
+|  Peirui Tang  | Gateway Orchestrator & System Integrator | Acts as the central coordinator connecting all subsystems. Feeds user profile, weather, and context into the LLM, calls matching and scoring services, and returns structured recommendations to the frontend. Oversees API standards, metadata conventions, and workflow reliability. |
