@@ -1,0 +1,2 @@
+-- MySQL schema
+CREATE TABLE users(id BIGINT PRIMARY KEY AUTO_INCREMENT, username VARCHAR(64));
