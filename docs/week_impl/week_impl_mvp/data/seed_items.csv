@@ -1,0 +1,4 @@
+category,name,color,material,style_tags,season,image_url,buy_link
+pants,Khaki Chino,khaki,cotton,"casual,smart",fall,https://example.com/chino.jpg,https://example.com/buy/chino
+pants,Beige Trouser,beige,wool,"smart,minimal",fall,https://example.com/beige_trouser.jpg,https://example.com/buy/beige_trouser
+coat,Camel Coat,camel,wool,"classic,smart",winter,https://example.com/camel_coat.jpg,https://example.com/buy/camel_coat
