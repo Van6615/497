@@ -1,0 +1,4 @@
+
+# local db
+src/items.db
+*.db
