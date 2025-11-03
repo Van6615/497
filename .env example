@@ -1,0 +1,12 @@
+cat > .env.example << 'EOF'
+# FastAPI / 项目示例
+SECRET_KEY=
+DATABASE_URL=
+OPENAI_API_KEY=
+GEMINI_API_KEY=
+REDIS_URL=
+EOF
+
+git add .env.example
+git commit -m "docs: add .env.example template"
+git push
