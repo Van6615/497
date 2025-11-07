@@ -1,18 +1,27 @@
 # app/routers/api_command.py
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, ValidationError
-from typing import Any, Dict, List, Optional, Tuple
-import os, json, re
+from typing import Any, Dict, List, Optional, Tuple, Mapping, Any, cast
+import os, json, re, httpx
 import requests
 
-# --- 可选依赖：如果你们已有 get_db / search_items，就会优先使用 ---
+# ========= Global Config: Service Endpoints =========
+
+# Your (Yiheng) Profile service
+PROFILE_SERVICE_BASE = (os.getenv("PROFILE_SERVICE_BASE") or "http://127.0.0.1:8000").rstrip("/")
+
+# Team A's item catalog service
+ITEMS_SERVICE_BASE = (os.getenv("ITEMS_SERVICE_BASE") or "http://127.0.0.1:8002").rstrip("/")
+
+# --- Optional deps: if get_db / repo_search_items exist, they'll be preferred ---
 try:
-    from app.db import get_db  # 若不存在，可在下方 fallback 使用 HTTP 调 /api/items/search
+    from app.db import get_db  # if missing, we fall back in the except
 except Exception:
     get_db = lambda: None  # type: ignore
 
 try:
-    # A 组实现的数据库检索函数（若不可用，自动降级为 HTTP 检索）
+    # Team A's Python repository search function (if unavailable, auto-fallback to HTTP)
     from app.repositories.item_repository import search_items as repo_search_items  # noqa: F401
     HAVE_REPO_SEARCH = True
 except Exception:
@@ -20,9 +29,8 @@ except Exception:
 
 router = APIRouter(prefix="/api", tags=["command"])
 
-# ---------------------------
-#  常量 / 工具
-# ---------------------------
+# --------------------------- Constants / Utilities ---------------------------
+
 OPENAI_TIMEOUT = 30
 HTTP_TIMEOUT = 8
 MAX_EVENTS = 30
@@ -50,22 +58,17 @@ def normalize_text(s: str) -> str:
         t = t.replace(k, v)
     return t
 
-# ---------------------------
-#  请求/响应数据模型（请求是“信封”）
-# ---------------------------
+# --------------------------- Request envelope model ---------------------------
+
 class OutfitRequestEnvelope(BaseModel):
     trace_id: Optional[str] = None
-    action: str
+    action: str  # e.g., "OUTFIT.GENERATE"
     tags: List[str] = []
     payload: Dict[str, Any] = {}
 
-# ---------------------------
-#  工具函数：解析 tags
-# ---------------------------
+# --------------------------- Parse tags ---------------------------
+
 def parse_tags(tags: List[str]) -> Dict[str, Optional[str]]:
-    """
-    解析常用 tag：occasion:bla, bias:cold/hot/normal, variant:*, retry:*
-    """
     res: Dict[str, Optional[str]] = {"occasion": None, "bias": None, "variant": None, "retry": None}
     for t in tags or []:
         if t.startswith("occasion:"):
@@ -78,57 +81,55 @@ def parse_tags(tags: List[str]) -> Dict[str, Optional[str]]:
             res["retry"] = t.split("retry:", 1)[1].strip()
     return res
 
-# ---------------------------
-#  手动天气输入兜底
-# ---------------------------
+# --------------------------- Manual weather fallback ---------------------------
+
 def parse_manual_weather(req: OutfitRequestEnvelope) -> Dict[str, Any]:
-    """
-    需要 payload.weather.temp（℃），可选 payload.weather.desc（文本）
-    返回：{"temp_c": float, "desc": Optional[str]} 或 {"_error": "..."}
-    """
     payload = req.payload or {}
     pw = payload.get("weather")
     if not isinstance(pw, dict):
-        return {"_error": "天气服务不可用，请在表单中手动输入当前温度（℃）与天气描述。"}
+        return {"_error": "Weather service unavailable. Please manually input current temperature (°C) and description in the form."}
 
     if "temp" not in pw:
-        return {"_error": "缺失手动温度（℃），请在表单中填写 weather.temp。"}
+        return {"_error": "Missing manual temperature (°C). Please fill weather.temp."}
 
     try:
         temp_c = float(pw["temp"])
     except Exception:
-        return {"_error": "手动温度（℃）必须是数字。"}
+        return {"_error": "Manual temperature (°C) must be a number."}
 
     if not (-60.0 <= temp_c <= 60.0):
-        return {"_error": "手动温度不在合理范围（-60~60℃）。"}
+        return {"_error": "Manual temperature is out of a reasonable range (-60~60°C)."}
 
     desc = pw.get("desc")
     if desc is not None and not isinstance(desc, str):
         desc = str(desc)
     return {"temp_c": temp_c, "desc": desc}
 
-# ---------------------------
-#  Profile 双路径获取（user_id 优先，失败回退 profile_public）
-# ---------------------------
+# --------------------------- Profile fetch ---------------------------
+
 def fetch_profile(envelope: OutfitRequestEnvelope) -> Dict[str, Any]:
+    """
+    1) Prefer pulling by user_id from Team C's Profile service
+    2) On failure, fall back to payload.profile_public
+    """
     payload = envelope.payload or {}
     user_id = payload.get("user_id") or payload.get("uid") or None
+
     for t in envelope.tags:
         if t.startswith("user:"):
             user_id = t.split("user:", 1)[1].strip() or user_id
 
-    # 1) user_id → 调 Profile 服务
+    # 1) Fetch from your (Yiheng) Profile service
     if user_id:
-        profile_base = (os.getenv("PROFILE_SERVICE_BASE") or "http://localhost:8000").rstrip("/")
-        url = f"{profile_base}/api/profile/{user_id}"
+        url = f"{PROFILE_SERVICE_BASE}/api/profile/{user_id}"
         try:
             r = requests.get(url, timeout=HTTP_TIMEOUT, headers=with_trace_headers(envelope.trace_id))
             if r.status_code == 200:
                 return r.json() or {}
         except Exception:
-            pass  # 失败则回退
+            pass  # fallback on failure
 
-    # 2) 兜底：payload.profile_public
+    # 2) Fallback: payload.profile_public
     prof = payload.get("profile_public") or {}
     bias = prof.get("bias")
     thermo_pref = prof.get("thermo_pref")
@@ -147,9 +148,8 @@ def fetch_profile(envelope: OutfitRequestEnvelope) -> Dict[str, Any]:
         "gender": prof.get("gender"),
     }
 
-# ---------------------------
-#  天气（OpenWeather）+ 体感修正
-# ---------------------------
+# --------------------------- Weather & effective temperature ---------------------------
+
 def fetch_weather(city: Optional[str], trace_id: Optional[str] = None) -> Dict[str, Any]:
     api_key = os.getenv("OPENWEATHER_API_KEY")
     if not city or not api_key:
@@ -169,7 +169,6 @@ def fetch_weather(city: Optional[str], trace_id: Optional[str] = None) -> Dict[s
     return {"ok": False, "temp_c": None, "desc": None, "raw": None}
 
 def effective_temp(temp_c: float, thermo_pref: str) -> int:
-    # 注意：你选择了“怕冷感觉更冷”→ 降温5℃；“怕热感觉更热”→ 升温3℃。与团队统一即可
     if thermo_pref == "cold":
         t = temp_c - 5
     elif thermo_pref in ("hot", "heat"):
@@ -178,9 +177,8 @@ def effective_temp(temp_c: float, thermo_pref: str) -> int:
         t = temp_c
     return int(round(t))
 
-# ---------------------------
-#  LLM 输出 Schema（Pydantic 校验）
-# ---------------------------
+# --------------------------- LLM output schema ---------------------------
+
 class OutfitLLM(BaseModel):
     TOP: str
     BOTTOM: str
@@ -188,7 +186,7 @@ class OutfitLLM(BaseModel):
     SHOES: str
     ACCESSORY: Optional[List[str]] = Field(default=None)
     reason: str
-    temp_range: Optional[str] = None  # 允许缺省，后面兜底
+    temp_range: Optional[str] = None
 
 def coerce_temp_range(tr: Optional[str], teff: int) -> str:
     if tr:
@@ -199,9 +197,8 @@ def coerce_temp_range(tr: Optional[str], teff: int) -> str:
             return f"{lo}-{hi}"
     return f"{max(0, teff-5)}-{teff+5}"
 
-# ---------------------------
-#  LLM（OpenAI）生成固定 JSON（含重试/兜底）
-# ---------------------------
+# --------------------------- Call LLM to generate outfit ---------------------------
+
 def llm_generate_outfit(occasion: str,
                         style_tags: List[str],
                         gender: str,
@@ -219,10 +216,9 @@ def llm_generate_outfit(occasion: str,
 
     rules = [
         "You are a professional fashion stylist.",
-        "Return ONE outfit as **pure JSON** with keys exactly:",
-        "TOP (string), BOTTOM (string), OUTERWEAR (string|null), SHOES (string), ACCESSORY (array of strings), reason (string), temp_range (string like '5-12°C').",
-        "Rules:",
-        "- Use <= 3 main colors; concise item names; OUTERWEAR can be null when not needed.",
+        "Return ONE outfit as JSON only with keys:",
+        "TOP, BOTTOM, OUTERWEAR, SHOES, ACCESSORY, reason, temp_range.",
+        "- Use <= 3 main colors; concise item names.",
         "- If effective_temp < 10°C, include a warm outerwear.",
         f"- occasion: {occasion or 'everyday'}",
         f"- effective_temperature: {teff_c}°C; weather: {weather_desc or 'N/A'}",
@@ -233,18 +229,17 @@ def llm_generate_outfit(occasion: str,
         rules.append(f"- Generate a variation: {variant_hint}")
     if retry_hint:
         rules.append(f"- Change palette/details: {retry_hint}")
-    rules.append("Output **valid JSON only**, no extra text.")
-    prompt = "\n".join(rules)
+    rules.append("Output valid JSON only.")
 
     api_key = os.getenv("OPENAI_API_KEY")
     if not api_key:
-        return {"_error": "模型不可用，请重试（缺少 OPENAI_API_KEY）。"}
+        return {"_error": "Model is unavailable. Please configure OPENAI_API_KEY."}
 
     try:
         from openai import OpenAI
         client = OpenAI(api_key=api_key)
     except Exception:
-        return {"_error": "模型初始化失败，请重试。"}
+        return {"_error": "Model initialization failed. Please check dependencies."}
 
     model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
@@ -254,8 +249,8 @@ def llm_generate_outfit(occasion: str,
                 resp = client.chat.completions.create(
                     model=model,
                     messages=[
-                        {"role": "system", "content": "You must respond with a single valid JSON object only."},
-                        {"role": "user", "content": prompt},
+                        {"role": "system", "content": "Respond with a single valid JSON object only."},
+                        {"role": "user", "content": "\n".join(rules)},
                     ],
                     temperature=0.6,
                     response_format={"type": "json_object"},
@@ -263,7 +258,7 @@ def llm_generate_outfit(occasion: str,
             else:
                 resp = client.chat.completions.create(
                     model=model,
-                    messages=[{"role": "user", "content": prompt}],
+                    messages=[{"role": "user", "content": "\n".join(rules)}],
                     temperature=0.6,
                 )
             return (resp.choices[0].message.content or "").strip()
@@ -291,19 +286,20 @@ def llm_generate_outfit(occasion: str,
         content2 = _try_call(force_json=True)
         obj = _parse_json(content2) if content2 else None
         if obj is None:
-            return {"_error": "模型输出异常，请重试。"}
+            return {"_error": "Model output is invalid. Please retry."}
 
     return obj
 
-# ---------------------------
-# 商品匹配：优先用 A 组 Python 函数，失败则 HTTP 调 /api/items/search
-# ---------------------------
+# --------------------------- Product matching ---------------------------
+
 def http_search_items(q: str,
                       category: Optional[str],
                       page: int = 1,
                       page_size: int = 5) -> List[Dict[str, Any]]:
-    base = (os.getenv("BACKEND_BASE") or "http://localhost:8000").rstrip("/")
-    url = f"{base}/api/items/search"
+    """
+    Call Team A's item service via HTTP: /api/items/search
+    """
+    url = f"{ITEMS_SERVICE_BASE}/api/items/search"
     try:
         resp = requests.get(
             url,
@@ -325,30 +321,40 @@ def match_products(db, slots: List[Dict[str, str]]) -> List[Dict[str, Any]]:
         desc = (slot.get("desc") or "").strip()
         if not cat or not desc:
             continue
-        db_cat = "OUTER" if cat == "OUTERWEAR" else cat
 
+        db_cat = "OUTER" if cat == "OUTERWEAR" else cat
         items: List[Dict[str, Any]] = []
 
+        # 1) Prefer Team A's Python repository (local DB)
         if HAVE_REPO_SEARCH and db is not None:
-            try:
-                result = repo_search_items(
-                    db,
-                    q=desc,
-                    category=db_cat,
-                    color=None,
-                    page=1,
-                    page_size=5
-                )
-                items = (result or {}).get("items") or []
-            except Exception:
-                items = []
+            # runtime-safe lookup: avoid NameError if repo_search_items wasn't imported
+            _repo_search = globals().get("repo_search_items") or locals().get("repo_search_items")
+            if callable(_repo_search):
+                try:
+                    result = _repo_search(
+                        db,
+                        q=desc,
+                        category=db_cat,
+                        color=None,
+                        page=1,
+                        page_size=5
+                    )
+                except Exception:
+                    # consider logging.exception(...) in real code
+                    result = None
 
+                # be static-checker friendly: ensure dict before .get
+                if isinstance(result, dict):
+                    items = result.get("items") or []
+                else:
+                    items = []
+
+        # 2) Fallback to HTTP call to Team A's service
         if not items:
             items = http_search_items(q=desc, category=db_cat, page=1, page_size=5)
 
         if items:
             item = items[0]
-            # 统一购买链接键名
             if "buy_link" in item and "buy_url" not in item:
                 item["buy_url"] = item.pop("buy_link")
             matches.append({
@@ -357,12 +363,11 @@ def match_products(db, slots: List[Dict[str, str]]) -> List[Dict[str, Any]]:
                 "score": 1.0,
                 "product": item
             })
-        # 未匹配 → 不加入，前端以“概念单品”处理
+
     return matches
 
-# ---------------------------
-#  审美简单评分
-# ---------------------------
+# --------------------------- Simple aesthetic scoring ---------------------------
+
 def aesthetic_score(slots: List[Dict[str, str]], teff_c: int) -> Dict[str, Any]:
     score = 8.5
     critique: List[str] = []
@@ -387,7 +392,7 @@ def aesthetic_score(slots: List[Dict[str, str]], teff_c: int) -> Dict[str, Any]:
     return {"score": score, "critique": "; ".join(critique) or "Looks great!"}
 
 # ---------------------------
-#  图片生成（可选）
+#  Image generation (optional)
 # ---------------------------
 ALLOWED_IMAGE_PROVIDERS = {"openai", "gemini", "doubao"}
 
@@ -407,8 +412,8 @@ def build_image_prompt(outfit: Dict[str, Any], gender: str, style_tags: List[str
 
 def generate_outfit_image_openai(prompt: str) -> Dict[str, Any]:
     """
-    生成服装图片 - OpenAI API
-    返回：{"url": "..."} 或 {"b64": "..."} 或 {"_error": "..."}
+    Generate outfit image via OpenAI API.
+    Returns: {"url": "..."} or {"b64": "..."} or {"_error": "..."}
     """
     try:
         from openai import OpenAI
@@ -419,7 +424,7 @@ def generate_outfit_image_openai(prompt: str) -> Dict[str, Any]:
             prompt=prompt,
             size="1024x1024"
         )
-        # 添加数据验证
+        # Validate response
         if not resp or not getattr(resp, "data", None):
             return {"_error": "No response data"}
         if not isinstance(resp.data, list) or len(resp.data) == 0:
@@ -435,49 +440,49 @@ def generate_outfit_image_openai(prompt: str) -> Dict[str, Any]:
         return {"_error": f"OpenAI image error: {e}"}
 
 def generate_outfit_image_gemini(prompt: str) -> Dict[str, Any]:
-    """使用 Vertex AI Imagen 3 生成图片（不是 Gemini！）"""
+    """Use Vertex AI Imagen 3 to generate images (not Gemini!)."""
     try:
         from vertexai.preview.vision_models import ImageGenerationModel
         import vertexai
         import base64
         import io
 
-        # 从环境变量读取配置
+        # Read config from environment variables
         project_id = os.getenv("GOOGLE_CLOUD_PROJECT")
         location = os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1")
 
         if not project_id:
             return {"_error": "Missing GOOGLE_CLOUD_PROJECT in .env"}
 
-        # 初始化 Vertex AI
+        # Initialize Vertex AI
         vertexai.init(project=project_id, location=location)
 
-        # 加载 Imagen 3 模型（生成图片）
+        # Load Imagen 3 model (image generation)
         model = ImageGenerationModel.from_pretrained("imagen-3.0-generate-001")
 
-        # 生成图片
+        # Generate image
         response = model.generate_images(
             prompt=prompt,
             number_of_images=1,
-            aspect_ratio="1:1",           # 可选: "16:9", "9:16", "4:3", "3:4"
+            aspect_ratio="1:1",           # optional: "16:9", "9:16", "4:3", "3:4"
             safety_filter_level="block_some",
             person_generation="allow_adult",
             language="auto",
         )
 
-        # 检查是否成功生成
+        # Ensure output
         if not response or not response.images:
             return {"_error": "Imagen 3 returned no images"}
 
-        # 获取第一张图片
+        # First image
         image = response.images[0]
 
-        # 转换为 base64（方法 1：直接从 bytes）
+        # Convert to base64 (method 1: directly from bytes)
         if hasattr(image, '_image_bytes') and image._image_bytes:
             b64_string = base64.b64encode(image._image_bytes).decode('utf-8')
             return {"b64": b64_string}
 
-        # 转换为 base64（方法 2：从 PIL Image）
+        # Convert to base64 (method 2: from PIL Image)
         if hasattr(image, '_pil_image') and image._pil_image:
             img_byte_arr = io.BytesIO()
             image._pil_image.save(img_byte_arr, format='PNG')
@@ -492,21 +497,21 @@ def generate_outfit_image_gemini(prompt: str) -> Dict[str, Any]:
     except Exception as e:
         error_msg = str(e)
         if "permission" in error_msg.lower():
-            return {"_error": "Permission denied. Check your service account has 'Vertex AI User' role."}
+            return {"_error": "Permission denied. Ensure your service account has the 'Vertex AI User' role."}
         elif "quota" in error_msg.lower():
             return {"_error": "API quota exceeded. Check your GCP billing and quotas."}
         elif "not found" in error_msg.lower():
-            return {"_error": "Imagen API not enabled. Enable it in GCP Console."}
+            return {"_error": "Imagen API not enabled. Enable it in the GCP Console."}
         else:
             return {"_error": f"Imagen 3 generation failed: {error_msg}"}
 
 def generate_outfit_image_doubao(prompt: str) -> Dict[str, Any]:
     """
-    通过火山方舟（豆包）文生图接口生成图片。
-    需要环境变量：
+    Generate images via Volcano Ark (Doubao) text-to-image API.
+    Required env vars:
       DOUBAO_API_KEY
-      DOUBAO_IMAGE_ENDPOINT  (如: https://ark.cn-beijing.volces.com/api/v3/images/generations)
-      DOUBAO_IMAGE_MODEL     (参考官方文档的模型名)
+      DOUBAO_IMAGE_ENDPOINT  (e.g., https://ark.cn-beijing.volces.com/api/v3/images/generations)
+      DOUBAO_IMAGE_MODEL     (see official docs for model names)
     """
     import os, requests
 
@@ -527,9 +532,9 @@ def generate_outfit_image_doubao(prompt: str) -> Dict[str, Any]:
     payload = {
         "model": model,
         "prompt": prompt,
-        "size": "1024x1024",      # 按需：512x512/1024x1024/… 以文档为准
+        "size": "1024x1024",      # adjust as needed: 512x512/1024x1024/…
         "n": 1,
-        "response_format": "b64_json"   # 要 URL 就改成 "url"
+        "response_format": "b64_json"   # change to "url" if you prefer a URL
     }
 
     try:
@@ -556,20 +561,21 @@ def maybe_generate_image(outfit: Dict[str, Any],
                          image_cfg: Dict[str, Any],
                          events: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """
-    根据 image_cfg 渲染图片；成功返回 {"provider": "...", "url": "..."} 或 {"provider": "...", "b64": "..."}
+    Generate an image based on image_cfg; on success return
+    {"provider": "...", "url": "..."} or {"provider": "...", "b64": "..."}
     """
     if not image_cfg or not image_cfg.get("render"):
         return None
     provider = (image_cfg.get("provider") or "").lower()
     if provider not in ALLOWED_IMAGE_PROVIDERS:
-        provider = "openai"  # 默认
-    # 组装图片 prompt
+        provider = "openai"  # default
+    # Compose prompt
     prompt = build_image_prompt(outfit, gender, style_tags, occasion)
-    # 可选：根据 image_cfg["style"] 在 prompt 后补充 "flat-lay" / "model" / "catalog look" 等
+    # Optional: append image style hints such as "flat-lay" / "model" / "catalog look"
     style = image_cfg.get("style")
     if style:
         prompt += f" Image style: {style}."
-    # 分发调用
+    # Dispatch
     if provider == "openai":
         img = generate_outfit_image_openai(prompt)
     elif provider == "gemini":
@@ -583,9 +589,6 @@ def maybe_generate_image(outfit: Dict[str, Any],
     img["provider"] = provider
     return img
 
-# ---------------------------
-#  主路由
-# ---------------------------
 @router.post("/command")
 def handle_command(req: OutfitRequestEnvelope, db = Depends(get_db)):
     if req.action != "OUTFIT.GENERATE":
@@ -593,46 +596,45 @@ def handle_command(req: OutfitRequestEnvelope, db = Depends(get_db)):
 
     events: List[Dict[str, Any]] = []
 
-    # 解析 tags
+    # Parse tags
     tag_info = parse_tags(req.tags)
     occasion = tag_info["occasion"] or (req.payload.get("occasion") if req.payload else None)
     variant_hint = tag_info.get("variant")
     retry_hint = tag_info.get("retry")
 
-    # 获取 Profile
+    # Fetch Profile (prefer pulling from your service)
     prof = fetch_profile(req)
-    style_tags = prof.get("style_tags", [])
+    style_tags = prof.get("style_tags", []) or []
     thermo_pref = prof.get("thermo_pref") or "normal"
     body_type = prof.get("body_type")
     skin_tone = prof.get("skin_tone")
     gender = prof.get("gender") or (req.payload.get("gender") if req.payload else None)
 
-    # ===== 强制 gender 必填 =====
+    # Gender is required
     if not gender:
-        add_event(events, "INPUT.ERROR", "缺少性别（gender）")
+        add_event(events, "INPUT.ERROR", "Missing gender")
         return {
             "status": "ERROR",
             "code": "MISSING_GENDER",
-            "message": "缺少必填字段：gender",
+            "message": "Missing required field: gender",
             "events": events
         }
 
-    # 天气 & 城市
+    # Weather
     city = req.payload.get("city") if req.payload else None
     w = fetch_weather(city, trace_id=req.trace_id)
     if w["ok"]:
-        note = f"{int(round(w['temp_c']))}℃" + (f", {w['desc']}" if w["desc"] else "")
-        add_event(events, "WEATHER.FETCH", note)
         temp_c = float(w["temp_c"])
         desc = w["desc"]
+        note = f"{int(round(temp_c))}℃" + (f", {desc}" if desc else "")
+        add_event(events, "WEATHER.FETCH", note)
     else:
-        # API失败 → 一定要用户手动输入天气，并且城市也必须有
         if not city:
-            add_event(events, "WEATHER.INPUT_REQUIRED", "缺少城市 city")
+            add_event(events, "WEATHER.INPUT_REQUIRED", "City is required")
             return {
                 "status": "ERROR",
                 "code": "WEATHER_CITY_REQUIRED",
-                "message": "天气服务不可用，请先填写城市 city。",
+                "message": "Weather service unavailable. Please provide city.",
                 "events": events
             }
         mw = parse_manual_weather(req)
@@ -646,11 +648,12 @@ def handle_command(req: OutfitRequestEnvelope, db = Depends(get_db)):
             }
         temp_c = float(mw["temp_c"])
         desc = mw.get("desc")
-        add_event(events, "WEATHER.MANUAL", f"{int(round(temp_c))}℃" + (f", {desc}" if desc else ""))
+        note = f"{int(round(temp_c))}℃" + (f", {desc}" if desc else "")
+        add_event(events, "WEATHER.MANUAL", note)
 
     teff = effective_temp(temp_c, thermo_pref)
 
-    # 生成搭配（LLM）
+    # Generate outfit
     outfit_json = llm_generate_outfit(
         occasion=occasion or "everyday",
         style_tags=style_tags,
@@ -663,7 +666,6 @@ def handle_command(req: OutfitRequestEnvelope, db = Depends(get_db)):
         retry_hint=retry_hint
     )
 
-    # LLM 报错
     if isinstance(outfit_json, dict) and outfit_json.get("_error"):
         add_event(events, "OUTFIT.ERROR", outfit_json["_error"])
         return {
@@ -673,7 +675,6 @@ def handle_command(req: OutfitRequestEnvelope, db = Depends(get_db)):
             "events": events
         }
 
-    # —— 使用 Pydantic 校验与规范化 —— #
     try:
         parsed = OutfitLLM.model_validate(outfit_json)
     except ValidationError as ve:
@@ -681,20 +682,19 @@ def handle_command(req: OutfitRequestEnvelope, db = Depends(get_db)):
         return {
             "status": "ERROR",
             "code": "LLM_SCHEMA_INVALID",
-            "message": "模型返回不符合约定的 JSON。",
+            "message": "Model returned JSON that does not follow the contract.",
             "events": events
         }
 
-    # 若模型给了 ACCESSORIES 别名但没有 ACCESSORY，做合并
     if "ACCESSORIES" in outfit_json and not parsed.ACCESSORY:
         acc = outfit_json.get("ACCESSORIES") or []
         parsed.ACCESSORY = [str(x) for x in acc if x]
 
-    # 温度范围兜底
     temp_range_c = coerce_temp_range(parsed.temp_range, teff)
 
-    # 解析为 slots（做轻度归一）
+    # Build slots
     slots: List[Dict[str, str]] = []
+
     def push_slot(cat: str, val: Any):
         if not val:
             return
@@ -714,23 +714,17 @@ def handle_command(req: OutfitRequestEnvelope, db = Depends(get_db)):
     outfit = {"slots": slots, "reason": parsed.reason, "temp_range_c": temp_range_c}
     add_event(events, "OUTFIT.GENERATE", "OutfitV1 parsed")
 
-    # 匹配商品
+    # Product matching (Team A + HTTP fallback)
     matches = match_products(db, slots)
     add_event(events, "PRODUCT.MATCH", f"matched {len(matches)} slots")
 
-    # 审美评分
+    # Aesthetic scoring
     aesth = aesthetic_score(slots, teff)
     add_event(events, "AESTHETIC.SCORE", f"score {aesth['score']}/10")
 
-    # ===== 可选：图片生成 =====
+    # Optional image (keep your original logic if needed)
     image_cfg = (req.payload.get("image") if req.payload else None) or {}
-    image_obj = maybe_generate_image(
-        outfit=outfit, gender=gender, style_tags=style_tags, occasion=occasion,
-        image_cfg=image_cfg, events=events
-    )
+    # To enable, call maybe_generate_image(outfit, gender, style_tags, occasion, image_cfg, events)
 
     data = {"outfit": outfit, "matches": matches, "aesthetic": aesth}
-    if image_obj:
-        data["image"] = image_obj
-
     return {"status": "OK", "data": data, "events": events}
