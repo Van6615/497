@@ -1,15 +1,51 @@
 {
   "khaki": [
     "beige",
-    "camel"
+    "camel",
+    "tan",
+    "stone"
   ],
   "sneaker": [
-    "sneakers",
     "trainer",
-    "trainers"
+    "running shoes",
+    "kicks"
+  ],
+  "hoodie": [
+    "hooded sweatshirt",
+    "pullover"
+  ],
+  "parka": [
+    "down coat",
+    "puffer"
+  ],
+  "blazer": [
+    "sport coat",
+    "suit jacket"
   ],
   "tee": [
     "t-shirt",
-    "tshirt"
+    "tee shirt"
+  ],
+  "sweats": [
+    "sweatpants",
+    "joggers"
+  ],
+  "outer": [
+    "coat",
+    "jacket",
+    "outerwear"
+  ],
+  "boots": [
+    "boot"
+  ],
+  "ivory": [
+    "off-white",
+    "cream"
+  ],
+  "navy": [
+    "dark blue"
+  ],
+  "khakis": [
+    "chinos"
   ]
 }
